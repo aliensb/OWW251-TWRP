@@ -20,16 +20,21 @@ log() {
     echo "I:prepdecrypt::$*" >> "$TWLOG"
 }
 
+if [ "$(getprop crypto.ready)" = "1" ]; then
+    exit 0
+fi
+
 log "Starting OWW251 prepdecrypt"
 
-# 1. 等待动态分区 dm 设备出现（最多 8 秒）
+# 1. 若动态分区 dm 设备尚未创建，立即通过 lptools 映射（早于 TWRP 启动时直接就绪）
+if [ ! -e /dev/block/mapper/vendor ] && [ -x /system/bin/lptools ]; then
+    log "Mapping vendor/system via lptools"
+    /system/bin/lptools map vendor >/dev/null 2>&1 || true
+    /system/bin/lptools map system >/dev/null 2>&1 || true
+fi
+
 i=0
 while [ ! -e /dev/block/mapper/vendor ] && [ "$i" -lt 8 ]; do
-    if [ "$i" -eq 2 ] && [ -x /system/bin/lptools ]; then
-        log "mapper/vendor not ready yet, trying lptools map"
-        /system/bin/lptools map vendor >/dev/null 2>&1 || true
-        /system/bin/lptools map system >/dev/null 2>&1 || true
-    fi
     sleep 1
     i=$((i + 1))
 done

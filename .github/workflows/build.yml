@@ -108,7 +108,7 @@ jobs:
                  out/target/product/OWW251/recovery/root/system/bin/android.hardware.gatekeeper@1.0-service-qti \
                  out/target/product/OWW251/recovery/root/system/bin/hwservicemanager \
                  out/target/product/OWW251/recovery/root/system/etc/vintf/manifest.xml \
-                 out/target/product/OWW251/recovery/root/vendor/etc/vintf/manifest/qcom_crypto.xml \
+                 out/target/product/OWW251/recovery/root/vendor/etc/vintf/manifest.xml \
                  out/target/product/OWW251/recovery/root/vendor_lib/libion.so 2>/dev/null || true
 
       - name: Upload flashable image

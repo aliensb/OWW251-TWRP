@@ -14,6 +14,10 @@ on fs
     chmod 0664 /dev/ion
     chown system system /dev/ion
 
+on post-fs
+    # 提前在 recovery 启动前执行 prepdecrypt，确保 keymaster/gatekeeper 在 TWRP 调用 Decrypt_DE 前已就绪
+    start prepdecrypt
+
 on property:ro.crypto.state=encrypted && property:ro.crypto.type=file
     install_keyring
 
