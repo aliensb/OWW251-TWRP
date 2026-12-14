@@ -15,7 +15,7 @@ old_ks = """    auto paramBuilder = km::AuthorizationSetBuilder().AesEncryptionK
 
 new_ks = """    auto paramBuilder = km::AuthorizationSetBuilder()
                             .AesEncryptionKey(AES_KEY_BYTES * 8)
-                            .NoAuthRequired();
+                            .Authorization(km::TAG_NO_AUTH_REQUIRED);
     km::KeyParameter param1;
     param1.tag = static_cast<::android::hardware::keymaster::V4_0::Tag>(0x700002d2);
     param1.f.boolValue = true;
