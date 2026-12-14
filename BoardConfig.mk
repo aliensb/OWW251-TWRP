@@ -116,7 +116,8 @@ BOARD_AVB_RECOVERY_KEY_PATH := external/avb/test/data/testkey_rsa4096.pem
 BOARD_AVB_RECOVERY_ALGORITHM := SHA256_RSA4096
 BOARD_AVB_RECOVERY_ROLLBACK_INDEX := 1
 BOARD_AVB_RECOVERY_ROLLBACK_INDEX_LOCATION := 1
-PLATFORM_SECURITY_PATCH := 2099-12-31
+PLATFORM_SECURITY_PATCH := 2024-03-05
+VENDOR_SECURITY_PATCH := 2024-03-05
 
 # ---------------------------------------------------------------------------
 # TWRP 基本配置
@@ -161,14 +162,14 @@ TW_HAS_EDL_MODE := true
 TW_HAS_DOWNLOAD_MODE := true
 
 # ---------------------------------------------------------------------------
-# 修复 4：/data 解密（FBE v2 + metadata 加密 + wrappedkey_v0）
+# 修复 4：/data FBE v2 + wrappedkey_v0 硬件解密
 # ---------------------------------------------------------------------------
-# ---------------------------------------------------------------------------
-# /data 加密：本机 userdata 默认不加密（未启用 metadata/FBE），
-# 所以不编 crypto，也就不需要 vendor keymaster/gatekeeper blobs。
-# 如果以后换了会加密的 ROM，再打开下面三行并补回 keymaster blobs：
-#TW_INCLUDE_CRYPTO := true
-#TW_INCLUDE_CRYPTO_FBE := true
-#TW_INCLUDE_FBE_METADATA_DECRYPT := true
-#TW_CRYPTO_USE_SYSTEM_VOLD := true
+# 实机验证 ro.crypto.state=encrypted、ro.crypto.type=file，
+# /data 使用 fileencryption=aes-256-xts:aes-256-cts:v2+emmc_optimized+wrappedkey_v0，
+# 依赖 qseecomd + keymaster@4.1 + gatekeeper@1.0 及 prepdecrypt 动态同步补丁日期/依赖库。
+TW_INCLUDE_CRYPTO := true
+TW_INCLUDE_CRYPTO_FBE := true
+TW_INCLUDE_FBE_METADATA_DECRYPT := true
+TW_INCLUDE_RESETPROP := true
+TW_INCLUDE_LIBRESETPROP := true
 

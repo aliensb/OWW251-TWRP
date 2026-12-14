@@ -79,6 +79,9 @@ jobs:
           chmod +x twrp/device/oppo/OWW251/recovery/root/system/bin/* || true
           chmod +x twrp/device/oppo/OWW251/prebuilt/vendor/bin/qseecomd || true
           chmod +x twrp/device/oppo/OWW251/prebuilt/vendor/bin/hw/* || true
+          sed -i 's/\r$//' twrp/device/oppo/OWW251/recovery/root/system/bin/*.sh \
+                           twrp/device/oppo/OWW251/recovery/root/init.recovery*.rc \
+                           twrp/device/oppo/OWW251/recovery/root/system/etc/*.fstab || true
           find twrp/device/oppo/OWW251 -maxdepth 2 -type d | sort
 
       - name: Build recoveryimage
@@ -94,6 +97,13 @@ jobs:
           du -sh out/target/product/OWW251/recovery/root || true
           ls out/target/product/OWW251/recovery/root/system/bin 2>/dev/null | head -20 || true
           ls -la out/target/product/OWW251/recovery/root/system/bin/twrp 2>/dev/null || echo "!! 没有 system/bin/twrp"
+          echo "=== 诊断: crypto HAL 与脚本 ==="
+          ls -la out/target/product/OWW251/recovery/root/system/bin/prepdecrypt.sh \
+                 out/target/product/OWW251/recovery/root/system/bin/qseecomd \
+                 out/target/product/OWW251/recovery/root/system/bin/android.hardware.keymaster@4.1-service-qti \
+                 out/target/product/OWW251/recovery/root/system/bin/android.hardware.gatekeeper@1.0-service-qti \
+                 out/target/product/OWW251/recovery/root/system/bin/hwservicemanager \
+                 out/target/product/OWW251/recovery/root/vendor/etc/vintf/manifest.xml 2>/dev/null || true
 
       - name: Upload flashable image
         uses: actions/upload-artifact@v4

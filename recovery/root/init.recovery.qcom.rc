@@ -1,17 +1,15 @@
-﻿# ---- crypto: 引入 vendor HAL 的 rc（keymaster / gatekeeper / qseecom） ----
-import /vendor/etc/init/qseecomd.rc
-import /vendor/etc/init/vendor.qti.hardware.qseecom@1.0-service.rc
-import /vendor/etc/init/android.hardware.keymaster@4.1-service-qti.rc
-import /vendor/etc/init/android.hardware.gatekeeper@1.0-service-qti.rc
+﻿# 引入高通 FBE v2 解密初始化与 HAL 编排
+import /init.recovery.qcom_decrypt.rc
+
 # OPPO Watch X2 (OWW251) - recovery init 扩展
 # TWRP 的 init.rc 会 import /init.recovery.${ro.hardware}.rc，本机 ro.hardware=qcom。
 #
-# 这里只做两件事：
+# 这里做三件事：
 #   1. 建 /dev/block/bootdevice 和 /dev/block/by-name 两个链接
 #      - bootdevice 是 stock 的写法，twrp.fstab 里物理分区全走它
 #      - by-name 是 fastbootd 找 super 用的（AOSP fastbootd 硬编码 /dev/block/by-name/super）
-#      这两个链接缺失就是“所有分区都挂不上 / fastbootd 也不正常”的根因。
 #   2. 兜底设置 sys.usb.controller（本机 ABL 不传 androidboot.usbcontroller）
+#   3. 兜底脚本与加密 HAL 二进制的可执行权限
 
 on init
     write /sys/class/backlight/panel0-backlight/brightness 200
@@ -22,12 +20,6 @@ on init
     symlink /dev/binderfs/hwbinder /dev/hwbinder
     symlink /dev/binderfs/vndbinder /dev/vndbinder
 
-    # crypto HAL 先于 TWRP 解密启动
-    start vendor.qseecomd
-    start qseecom-service
-    start vendor.keymaster-4-1
-    start gatekeeper-1-0
-
     # 关键：ABL 不传 androidboot.usbcontroller（abl 里没有这个 cmdline 项），
     # ro.boot.usbcontroller 为空 -> 下面那个 property 触发器不会跑 -> sys.usb.controller 空，
     # TWRP 的 "write UDC ${sys.usb.controller}" 全部失败，USB 整条链路起不来。
@@ -36,6 +28,11 @@ on init
 
     # git 在 Windows 上经常丢可执行位，这里兜底
     chmod 0755 /system/bin/rebootedl.sh
+    chmod 0755 /system/bin/prepdecrypt.sh
+    chmod 0755 /system/bin/qseecomd
+    chmod 0755 /system/bin/vendor.qti.hardware.qseecom@1.0-service
+    chmod 0755 /system/bin/android.hardware.keymaster@4.1-service-qti
+    chmod 0755 /system/bin/android.hardware.gatekeeper@1.0-service-qti
 
 on property:ro.boot.usbcontroller=*
     setprop sys.usb.controller ${ro.boot.usbcontroller}

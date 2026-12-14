@@ -1,0 +1,94 @@
+# OPPO Watch X2 (OWW251) - Qualcomm FBE v2 + wrappedkey_v0 解密编排
+#
+# 流程：
+#   1. TWRP 解析 twrp.fstab 后创建 /dev/block/mapper/* 并设置 ro.crypto.state=encrypted / ro.crypto.type=file
+#   2. init 触发 install_keyring 与 prepdecrypt（动态同步补丁日期、从只读 /vendor 补齐运行期 .so 依赖并立即卸载）
+#   3. prepdecrypt 置 crypto.ready=1 -> 启动 qseecomd 与 qseecom-service
+#   4. qseecomd 注册 TA 监听后置 vendor.sys.listeners.registered=true -> 启动 keymaster-4-1-qti 与 gatekeeper-1-0-qti
+#   5. 全部用户解密完成后（twrp.all.users.decrypted=true）停止上述服务并卸载临时只读挂载点
+
+on fs
+    # qseecomd / keymaster 依赖的设备节点权限
+    chmod 0660 /dev/qseecom
+    chown system drmrpc /dev/qseecom
+    chmod 0664 /dev/ion
+    chown system system /dev/ion
+
+on property:ro.crypto.state=encrypted && property:ro.crypto.type=file
+    install_keyring
+
+on property:ro.crypto.state=encrypted && property:ro.boot.dynamic_partitions=true
+    start prepdecrypt
+
+on property:crypto.ready=1 && property:hwservicemanager.ready=true
+    start qseecomd
+    start qseecom-service
+
+on property:vendor.sys.listeners.registered=true
+    start keymaster-4-1-qti
+    start gatekeeper-1-0-qti
+
+on property:sys.listeners.registered=true
+    start keymaster-4-1-qti
+    start gatekeeper-1-0-qti
+
+on property:twrp.all.users.decrypted=true
+    setprop crypto.ready 0
+    stop qseecomd
+    stop qseecom-service
+    stop keymaster-4-1-qti
+    stop gatekeeper-1-0-qti
+    umount /vendor/firmware_mnt
+    umount /mnt/vendor/persist
+
+service prepdecrypt /system/bin/prepdecrypt.sh
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
+
+service qseecomd /system/bin/qseecomd
+    user root
+    group root
+    setenv LD_LIBRARY_PATH /vendor/lib:/system/lib:/sbin
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
+
+service qseecom-service /system/bin/vendor.qti.hardware.qseecom@1.0-service
+    user root
+    group root
+    setenv LD_LIBRARY_PATH /vendor/lib:/system/lib:/sbin
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
+
+service keymaster-4-1-qti /system/bin/android.hardware.keymaster@4.1-service-qti
+    user root
+    group root
+    setenv LD_LIBRARY_PATH /vendor/lib:/system/lib:/sbin
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
+
+service gatekeeper-1-0-qti /system/bin/android.hardware.gatekeeper@1.0-service-qti
+    user root
+    group root
+    setenv LD_LIBRARY_PATH /vendor/lib:/system/lib:/sbin
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
+
+service keystore_auth /system/bin/keystore_auth
+    oneshot
+    user system
+    group root
+    disabled
+    seclabel u:r:recovery:s0
+
+service keystore /system/bin/keystore /tmp/misc/keystore
+    user root
+    group root drmrpc readproc log
+    disabled
+    seclabel u:r:recovery:s0
