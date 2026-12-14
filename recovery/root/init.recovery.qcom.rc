@@ -29,6 +29,7 @@ on init
     # git 在 Windows 上经常丢可执行位，这里兜底
     chmod 0755 /system/bin/rebootedl.sh
     chmod 0755 /system/bin/prepdecrypt.sh
+    chmod 0755 /system/bin/recovery_watchdog.sh
     chmod 0755 /system/bin/qseecomd
     chmod 0755 /system/bin/vendor.qti.hardware.qseecom@1.0-service
     chmod 0755 /system/bin/android.hardware.keymaster@4.1-service-qti
@@ -43,3 +44,14 @@ on fs
     wait /dev/block/platform/soc/${ro.boot.bootdevice}
     symlink /dev/block/platform/soc/${ro.boot.bootdevice} /dev/block/bootdevice
     symlink /dev/block/platform/soc/${ro.boot.bootdevice}/by-name /dev/block/by-name
+
+on boot
+    # 防卡死安全看门狗：清 BCB + 若 TWRP 连续崩溃则自动重启回正常系统
+    start recovery_watchdog
+
+service recovery_watchdog /system/bin/recovery_watchdog.sh
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
