@@ -19,7 +19,9 @@ TARGET_CPU_ABI := armeabi-v7a
 TARGET_CPU_ABI2 := armeabi
 TARGET_CPU_VARIANT := cortex-a53
 TARGET_CPU_VARIANT_RUNTIME := cortex-a53
-TARGET_USES_64_BIT_BINDER := false
+# Android 11 / Linux 4.14+ 内核即使在 32 位 ARM 用户态下也强制使用 64 位 Binder IPC 协议（版本 8）；
+# 设为 false 会导致 servicemanager/vndservicemanager/recovery 打开 /dev/binder 失败并 SIGABRT。
+TARGET_USES_64_BIT_BINDER := true
 TARGET_SUPPORTS_32_BIT_APPS := true
 TARGET_SUPPORTS_64_BIT_APPS := false
 
@@ -170,6 +172,4 @@ TW_HAS_DOWNLOAD_MODE := true
 TW_INCLUDE_CRYPTO := true
 TW_INCLUDE_CRYPTO_FBE := true
 TW_INCLUDE_FBE_METADATA_DECRYPT := true
-TW_INCLUDE_RESETPROP := true
-TW_INCLUDE_LIBRESETPROP := true
 

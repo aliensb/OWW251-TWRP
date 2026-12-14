@@ -1,4 +1,4 @@
-﻿# 引入高通 FBE v2 解密初始化与 HAL 编排
+# 引入高通 FBE v2 解密初始化与 HAL 编排
 import /init.recovery.qcom_decrypt.rc
 
 # OPPO Watch X2 (OWW251) - recovery init 扩展
@@ -43,4 +43,3 @@ on fs
     wait /dev/block/platform/soc/${ro.boot.bootdevice}
     symlink /dev/block/platform/soc/${ro.boot.bootdevice} /dev/block/bootdevice
     symlink /dev/block/platform/soc/${ro.boot.bootdevice}/by-name /dev/block/by-name
-
