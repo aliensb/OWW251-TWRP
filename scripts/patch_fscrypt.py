@@ -10,6 +10,9 @@
    On Android 11 / fscrypt v2 (FS_IOC_ADD_ENCRYPTION_KEY), fscrypt keys live inside
    the mounted /data superblock; unmounting /data in Setup_Data_Media() evicts the
    DE key before Decrypt_Device("!") tries to read /data/misc/vold/user_keys/ce/0.
+   Because /data stays mounted (so later Mount() returns early) and Post_Decrypt()
+   skips Bind_Mount() on /dev/block/mmcblk* devices, explicitly call Bind_Mount(false)
+   here so /sdcard is bind-mounted to /data/media/0.
 
 3. FsCrypt.cpp (fscrypt_unlock_user_key):
    Belt-and-suspenders guard: if /data was remounted and DE keys were evicted from
@@ -72,7 +75,9 @@ new_part = """\t\t\tStorage_Path = Mount_Point + "/media/0";
 \t\t\tSymlink_Path = Storage_Path;
 \t\t\tDataManager::SetValue(TW_INTERNAL_PATH, Mount_Point + "/media/0");
 \t\t\tif (!Is_FBE)
-\t\t\t\tUnMount(true);"""
+\t\t\t\tUnMount(true);
+\t\t\telse if (!Symlink_Mount_Point.empty())
+\t\t\t\tBind_Mount(false);"""
 
 if old_part not in part:
     raise SystemExit("ERROR: Expected Setup_Data_Media UnMount block not found in partition.cpp!")
