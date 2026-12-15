@@ -129,6 +129,16 @@ on property:sys.usb.config=fastboot && property:sys.usb.configfs=1
 on property:init.svc.adbd=stopped
     setprop sys.usb.ffs.ready 0
 
+# recovery 进程停止或重启时（MTP functionfs 会随 TWRP 关闭导致 mtp,adb 掉线），
+# 立即切回纯 adb 并恢复背光，确保任何异常下 ADB 始终在线不失联。
+on property:init.svc.recovery=stopped
+    write /sys/class/backlight/panel0-backlight/brightness 200
+    setprop sys.usb.config adb
+
+on property:init.svc.recovery=restarting
+    write /sys/class/backlight/panel0-backlight/brightness 200
+    setprop sys.usb.config adb
+
 on property:sys.usb.ffs.ready=1 && property:sys.usb.config=fastboot && property:sys.usb.configfs=1
     write /config/usb_gadget/g1/UDC "none"
     rm /config/usb_gadget/g1/configs/b.1/f1

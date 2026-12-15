@@ -98,6 +98,13 @@ while [ "$stable_ticks" -lt 8 ]; do
         escape_to_system "recovery crash loop (events=$crash_events)"
     fi
 
+    # 兜底：若非 fastbootd 模式下 USB gadget 意外掉线（sys.usb.state 为空或 none），自动切回纯 adb
+    usb_st=$(getprop sys.usb.state)
+    if [ -z "$usb_st" ] || [ "$usb_st" = "none" ]; then
+        log "USB state empty/none, restoring adb"
+        setprop sys.usb.config adb
+    fi
+
     sleep 2
 done
 
