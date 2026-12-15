@@ -220,8 +220,55 @@ def copy_with_normalization(src: Path, dst: Path, ramdisk_rel: str) -> None:
     os.chmod(dst, target_file_mode(ramdisk_rel))
 
 
+def copy_host_binary_with_libs(twrp_dir: Path, out_dir: Path, tool_name: str) -> Path | None:
+    """Copy an AOSP host binary and its host-local shared libraries into out_dir/host/."""
+    host_root = (twrp_dir / "out" / "host" / "linux-x86").resolve()
+    host_bin = host_root / "bin" / tool_name
+    if not host_bin.is_file():
+        return None
+
+    dst_bin = out_dir / "host" / "bin" / tool_name
+    dst_bin.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(host_bin, dst_bin)
+    os.chmod(dst_bin, 0o755)
+
+    # Copy any shared libraries resolved inside out/host/linux-x86 (e.g. $ORIGIN/../lib64/*.so)
+    ldd = subprocess.run(["ldd", str(host_bin)], capture_output=True, text=True)
+    copied_libs: list[str] = []
+    if ldd.returncode == 0:
+        for line in ldd.stdout.splitlines():
+            if "=>" not in line:
+                continue
+            left, right = line.split("=>", 1)
+            soname = left.strip()
+            path_part = right.strip().split(" ", 1)[0]
+            if not path_part or path_part == "not":
+                continue
+            try:
+                resolved = Path(path_part).resolve()
+                rel = resolved.relative_to(host_root)
+            except ValueError:
+                continue
+            dst_lib = out_dir / "host" / rel.parent / soname
+            dst_lib.parent.mkdir(parents=True, exist_ok=True)
+            if not dst_lib.exists():
+                shutil.copy2(resolved, dst_lib)
+                copied_libs.append(str(rel.parent / soname))
+    if copied_libs:
+        print(f"Copied {len(copied_libs)} host lib(s) for {tool_name}: {', '.join(sorted(copied_libs))}")
+    return dst_bin
+
+
 def export_tool_mkbootimg(twrp_dir: Path, out_dir: Path) -> list[str]:
-    """Copy mkbootimg (preferring standalone Python sources) and verify it runs."""
+    """Export mkbootimg, preferring AOSP's built host binary (exact py2/py3 runtime)."""
+    dst_bin = copy_host_binary_with_libs(twrp_dir, out_dir, "mkbootimg")
+    if dst_bin is not None:
+        res = subprocess.run([str(dst_bin), "--help"], capture_output=True, text=True)
+        if res.returncode == 0:
+            print("Exported host mkbootimg binary")
+            return ["host/bin/mkbootimg"]
+        print(f"WARNING: host mkbootimg failed verification (rc={res.returncode}): {res.stderr.strip()}")
+
     src_dir = twrp_dir / "system" / "tools" / "mkbootimg"
     dst_dir = out_dir / "mkbootimg"
     dst_dir.mkdir(parents=True, exist_ok=True)
@@ -229,26 +276,34 @@ def export_tool_mkbootimg(twrp_dir: Path, out_dir: Path) -> list[str]:
     py_entry = src_dir / "mkbootimg.py"
     if py_entry.is_file():
         for py_file in src_dir.glob("*.py"):
-            shutil.copy2(py_file, dst_dir / py_file.name)
+            content = py_file.read_text(encoding="utf-8")
+            # AOSP 11 mkbootimg.py uses Python 2 integer division `/` in get_number_of_pages()
+            if py_file.name == "mkbootimg.py":
+                content = content.replace(
+                    "(image_size + page_size - 1) / page_size",
+                    "(image_size + page_size - 1) // page_size",
+                )
+            (dst_dir / py_file.name).write_text(content, encoding="utf-8")
         cmd = ["python3", str(dst_dir / "mkbootimg.py"), "--help"]
-        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode == 0:
+            print("Exported standalone mkbootimg.py (python3)")
             return ["python3", "mkbootimg/mkbootimg.py"]
-
-    host_bin = twrp_dir / "out" / "host" / "linux-x86" / "bin" / "mkbootimg"
-    if host_bin.is_file():
-        dst_bin = dst_dir / "mkbootimg"
-        shutil.copy2(host_bin, dst_bin)
-        os.chmod(dst_bin, 0o755)
-        res = subprocess.run([str(dst_bin), "--help"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if res.returncode == 0:
-            return ["mkbootimg/mkbootimg"]
+        print(f"WARNING: mkbootimg.py failed verification (rc={res.returncode}): {res.stderr.strip()}")
 
     raise SystemExit("ERROR: Failed to export a working mkbootimg from TWRP tree")
 
 
 def export_tool_avbtool(twrp_dir: Path, out_dir: Path) -> list[str]:
-    """Copy avbtool (preferring standalone Python script) and verify it runs."""
+    """Export avbtool, preferring AOSP's built host binary (AOSP 11 avbtool is py2 embedded)."""
+    dst_bin = copy_host_binary_with_libs(twrp_dir, out_dir, "avbtool")
+    if dst_bin is not None:
+        res = subprocess.run([str(dst_bin), "version"], capture_output=True, text=True)
+        if res.returncode == 0:
+            print(f"Exported host avbtool: {res.stdout.strip()}")
+            return ["host/bin/avbtool"]
+        print(f"WARNING: host avbtool failed verification (rc={res.returncode}): {res.stderr.strip()}")
+
     candidates = [
         twrp_dir / "external" / "avb" / "avbtool.py",
         twrp_dir / "external" / "avb" / "avbtool",
@@ -262,16 +317,7 @@ def export_tool_avbtool(twrp_dir: Path, out_dir: Path) -> list[str]:
             if res.returncode == 0:
                 print(f"Exported avbtool.py: {res.stdout.strip()}")
                 return ["python3", "avbtool.py"]
-
-    host_bin = twrp_dir / "out" / "host" / "linux-x86" / "bin" / "avbtool"
-    if host_bin.is_file():
-        dst = out_dir / "avbtool"
-        shutil.copy2(host_bin, dst)
-        os.chmod(dst, 0o755)
-        res = subprocess.run([str(dst), "version"], capture_output=True, text=True)
-        if res.returncode == 0:
-            print(f"Exported host avbtool: {res.stdout.strip()}")
-            return ["avbtool"]
+            print(f"WARNING: {cand.name} under python3 failed (rc={res.returncode}): {res.stderr.strip()}")
 
     raise SystemExit("ERROR: Failed to export a working avbtool from TWRP tree")
 

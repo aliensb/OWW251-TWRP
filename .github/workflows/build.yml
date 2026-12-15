@@ -114,9 +114,9 @@ jobs:
 
       - name: Ensure repack tools exist
         run: |
-          if ! command -v cpio >/dev/null 2>&1; then
+          if ! command -v cpio >/dev/null 2>&1 || ! command -v lz4 >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends cpio
+            sudo apt-get install -y --no-install-recommends cpio lz4 openssl
           fi
 
       - name: Repack recovery.img
@@ -270,6 +270,8 @@ jobs:
           retention-days: 30
 
       - name: Export repack base bundle
+        id: export_base
+        continue-on-error: true
         run: |
           python3 "$GITHUB_WORKSPACE/scripts/repack_recovery.py" export \
             --twrp-dir "$GITHUB_WORKSPACE/twrp" \
@@ -277,6 +279,7 @@ jobs:
             --out-dir "$GITHUB_WORKSPACE/.repack-base"
 
       - name: Save repack base bundle cache
+        if: ${{ steps.export_base.outcome == 'success' }}
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
