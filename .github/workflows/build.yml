@@ -2,14 +2,143 @@
 
 on:
   workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "构建模式: auto(自动判定) / full(强制全量+ccache) / repack(仅快速重打包)"
+        type: choice
+        default: auto
+        options:
+          - auto
+          - full
+          - repack
+      clear_ccache:
+        description: "全量编译时跳过旧 ccache（从零重编）"
+        type: boolean
+        default: false
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+      - '*.txt'
 
 permissions:
   contents: read
 
+concurrency:
+  group: build-twrp-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  plan:
+    name: Plan build mode
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.decide.outputs.mode }}
+      full_build_hash: ${{ steps.meta.outputs.full_build_hash }}
+      matched_base_key: ${{ steps.lookup-base.outputs.cache-matched-key }}
+    steps:
+      - name: Checkout device tree
+        uses: actions/checkout@v4
+
+      - name: Compute full-build input hash
+        id: meta
+        run: |
+          HASH="${{ hashFiles('BoardConfig.mk', 'device.mk', 'twrp_OWW251.mk', 'Android.bp', 'Android.mk', 'AndroidProducts.mk', 'scripts/patch_fscrypt.py') }}"
+          echo "full_build_hash=$HASH" >> "$GITHUB_OUTPUT"
+          echo "Full-build input hash: $HASH"
+
+      - name: Lookup cached repack base bundle
+        id: lookup-base
+        uses: actions/cache/restore@v4
+        with:
+          path: .repack-base
+          key: twrp-repack-base-v1-${{ steps.meta.outputs.full_build_hash }}-${{ github.run_id }}
+          restore-keys: |
+            twrp-repack-base-v1-${{ steps.meta.outputs.full_build_hash }}-
+          lookup-only: true
+
+      - name: Decide build mode
+        id: decide
+        env:
+          REQ_MODE: ${{ inputs.build_mode || 'auto' }}
+          MATCHED_KEY: ${{ steps.lookup-base.outputs.cache-matched-key }}
+          INPUT_HASH: ${{ steps.meta.outputs.full_build_hash }}
+        run: |
+          if [ "$REQ_MODE" = "full" ]; then
+            MODE="full"
+            REASON="手动触发了强制全量构建 (build_mode=full)"
+          elif [ "$REQ_MODE" = "repack" ]; then
+            if [ -z "$MATCHED_KEY" ]; then
+              echo "::error::未找到匹配当前构建配置 (${INPUT_HASH}) 的基线缓存，无法执行 repack。请先跑一次 auto 或 full 构建。"
+              exit 1
+            fi
+            MODE="repack"
+            REASON="手动触发了快速重打包 (build_mode=repack)"
+          else
+            if [ -n "$MATCHED_KEY" ]; then
+              MODE="repack"
+              REASON="命中同配置基线缓存，仅重打包 ramdisk/prebuilt（预计 < 1 分钟）"
+            else
+              MODE="full"
+              REASON="首次构建或 .mk / fscrypt 补丁发生变更，执行全量构建 + ccache"
+            fi
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "=== Build Plan: mode=$MODE | $REASON ==="
+          {
+            echo "### Build Plan"
+            echo "- **Mode**: \`$MODE\`"
+            echo "- **Reason**: $REASON"
+            echo "- **Full-build input hash**: \`$INPUT_HASH\`"
+            echo "- **Matched base cache**: \`${MATCHED_KEY:-none}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  repack:
+    name: Fast repack recovery.img
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'repack' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout device tree
+        uses: actions/checkout@v4
+
+      - name: Restore repack base bundle
+        uses: actions/cache/restore@v4
+        with:
+          path: .repack-base
+          key: ${{ needs.plan.outputs.matched_base_key }}
+          fail-on-cache-miss: true
+
+      - name: Ensure repack tools exist
+        run: |
+          if ! command -v cpio >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends cpio
+          fi
+
+      - name: Repack recovery.img
+        run: |
+          sudo python3 "$GITHUB_WORKSPACE/scripts/repack_recovery.py" repack \
+            --base-dir "$GITHUB_WORKSPACE/.repack-base" \
+            --repo-dir "$GITHUB_WORKSPACE" \
+            --output "$GITHUB_WORKSPACE/out/recovery.img"
+          ls -lh "$GITHUB_WORKSPACE/out/recovery.img"
+
+      - name: Upload flashable image
+        uses: actions/upload-artifact@v4
+        with:
+          name: twrp-OWW251-${{ github.run_number }}
+          path: |
+            out/recovery.img
+          retention-days: 30
+
+  full-build:
+    name: Full build recoveryimage (ccache)
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'full' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 360
     steps:
@@ -27,16 +156,14 @@ jobs:
           docker-images: true
           swap-storage: true
 
-      - name: Aggressive disk cleanup
+      - name: Extra disk cleanup
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/local/.ghcup /opt/ghc \
-                      /usr/local/share/boost /usr/local/lib/android /opt/hostedtoolcache \
+          sudo rm -rf /usr/share/swift /usr/local/share/boost \
                       /usr/local/aws-cli /usr/local/share/aws /imagegeneration \
                       /usr/local/n /usr/local/rvm /usr/local/go 2>/dev/null || true
           sudo apt-get clean
-          sudo swapoff -a 2>/dev/null || true
-          sudo rm -f /swapfile 2>/dev/null || true
           df -h /
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -48,40 +175,45 @@ jobs:
             openjdk-11-jdk-headless libssl-dev
           curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o /tmp/repo
           sudo install -m 755 /tmp/repo /usr/local/bin/repo
-          gcc --version | head -1; python3 --version; repo --version | head -1
+          gcc --version | head -1; python3 --version; ccache --version | head -1; repo --version | head -1
 
-      - name: repo init and sync (TWRP 11 minimal manifest - matches the previously booting build)
+      - name: Restore ccache
+        if: ${{ inputs.clear_ccache != true }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: twrp-11-ccache-v1-${{ needs.plan.outputs.full_build_hash }}-${{ github.run_id }}
+          restore-keys: |
+            twrp-11-ccache-v1-${{ needs.plan.outputs.full_build_hash }}-
+            twrp-11-ccache-v1-
+
+      - name: repo init and sync (TWRP 11 minimal manifest)
         run: |
           mkdir -p "$GITHUB_WORKSPACE/twrp"
           cd "$GITHUB_WORKSPACE/twrp"
           repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-11
-          repo sync -j"$(nproc)" -c --no-clone-bundle --no-tags --force-sync
+          SYNC_JOBS=$(( $(nproc) * 2 ))
+          if [ "$SYNC_JOBS" -lt 8 ]; then
+            SYNC_JOBS=8
+          fi
+          echo "Syncing with -j${SYNC_JOBS}"
+          repo sync -j"${SYNC_JOBS}" -c --no-clone-bundle --no-tags --force-sync --optimized-fetch --prune
           df -h /
 
-      - name: Diagnose TWRP sources
-        run: |
-          cd "$GITHUB_WORKSPACE/twrp"
-          echo "=== vendor/twrp ==="
-          ls -la vendor/twrp 2>/dev/null || echo "!! 没有 vendor/twrp"
-          echo "=== vendor/twrp/config ==="
-          ls -la vendor/twrp/config 2>/dev/null || echo "!! 没有 config 目录"
-          echo "=== common.mk 前 40 行 ==="
-          head -40 vendor/twrp/config/common.mk 2>/dev/null || echo "!! 没有 common.mk"
-          echo "=== common.mk 里的 PRODUCT_PACKAGES ==="
-          grep -n "PRODUCT_PACKAGES" vendor/twrp/config/common.mk 2>/dev/null | head -20 || true
-          echo "=== bootable/recovery 是不是 TWRP 的 ==="
-          ls bootable/recovery | head -10
-          grep -c "libguitwrp" bootable/recovery/Android.mk 2>/dev/null || true
       - name: Install device tree
         run: |
           mkdir -p twrp/device/oppo
-          rsync -a --exclude .git --exclude .github --exclude twrp --exclude out --exclude "*.zip" "$GITHUB_WORKSPACE/" twrp/device/oppo/OWW251/
+          rsync -a --exclude .git --exclude .github --exclude twrp --exclude out \
+                   --exclude .ccache --exclude .repack-base --exclude "*.zip" \
+                   "$GITHUB_WORKSPACE/" twrp/device/oppo/OWW251/
           chmod +x twrp/device/oppo/OWW251/recovery/root/system/bin/* || true
           chmod +x twrp/device/oppo/OWW251/prebuilt/vendor/bin/qseecomd || true
           chmod +x twrp/device/oppo/OWW251/prebuilt/vendor/bin/hw/* || true
           sed -i 's/\r$//' twrp/device/oppo/OWW251/recovery/root/system/bin/*.sh \
                            twrp/device/oppo/OWW251/recovery/root/init.recovery*.rc \
-                           twrp/device/oppo/OWW251/recovery/root/system/etc/*.fstab || true
+                           twrp/device/oppo/OWW251/recovery/root/system/etc/*.fstab \
+                           twrp/device/oppo/OWW251/recovery/root/system/etc/vintf/*.xml \
+                           twrp/device/oppo/OWW251/recovery/root/vendor/etc/vintf/*.xml || true
           find twrp/device/oppo/OWW251 -maxdepth 2 -type d | sort
 
       - name: Patch TWRP fscrypt for Keymaster 4.1 wrappedkey_v0 (per_boot_key)
@@ -89,13 +221,31 @@ jobs:
           python3 "$GITHUB_WORKSPACE/scripts/patch_fscrypt.py"
 
       - name: Build recoveryimage
+        id: build
         run: |
-          cd twrp
+          export USE_CCACHE=1
+          export CCACHE_EXEC=/usr/bin/ccache
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
+          mkdir -p "$CCACHE_DIR"
+          ccache -M 4G
+          ccache -o compression=true
+          ccache -o compression_level=6
+          ccache -o hash_dir=false
+          ccache -o sloppiness=time_macros,include_file_mtime,include_file_ctime
+          ccache -o base_dir="$GITHUB_WORKSPACE/twrp"
+          ccache -z
+          echo "=== ccache 配置 ==="
+          ccache -p | grep -E 'max_size|compression|hash_dir|sloppiness|base_dir' || true
+
+          cd "$GITHUB_WORKSPACE/twrp"
           export ALLOW_MISSING_DEPENDENCIES=true
           export LC_ALL=C
           source build/envsetup.sh
           lunch twrp_OWW251-eng
           m recoveryimage -j"$(nproc)"
+
+          echo "=== ccache 统计 ==="
+          ccache -s
           ls -la out/target/product/OWW251/*.img
           echo "=== 诊断: recovery root 内容 ==="
           du -sh out/target/product/OWW251/recovery/root || true
@@ -118,6 +268,28 @@ jobs:
           path: |
             twrp/out/target/product/OWW251/recovery.img
           retention-days: 30
+
+      - name: Export repack base bundle
+        run: |
+          python3 "$GITHUB_WORKSPACE/scripts/repack_recovery.py" export \
+            --twrp-dir "$GITHUB_WORKSPACE/twrp" \
+            --repo-dir "$GITHUB_WORKSPACE" \
+            --out-dir "$GITHUB_WORKSPACE/.repack-base"
+
+      - name: Save repack base bundle cache
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ github.workspace }}/.repack-base
+          key: twrp-repack-base-v1-${{ needs.plan.outputs.full_build_hash }}-${{ github.run_id }}
+
+      - name: Save ccache
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: twrp-11-ccache-v1-${{ needs.plan.outputs.full_build_hash }}-${{ github.run_id }}
 
       - name: Upload build logs on failure
         if: failure()
